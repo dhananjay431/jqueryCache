@@ -8235,6 +8235,8 @@
     rlocalProtocol =
       /^(?:about|app|app-storage|.+-extension|file|res|widget):$/,
     rnoContent = /^(?:GET|HEAD)$/,
+    // Request types whose responses may be stored in the response cache
+    rcacheable = /^(?:GET|HEAD|POST)$/,
     rprotocol = /^\/\//,
     /* Prefilters
      * 1) They are useful to introduce custom dataTypes (see ajax/jsonp.js for an example)
@@ -8511,10 +8513,16 @@
    * - cacheTTL: number     cache the response for that many milliseconds
    * - refreshCache: true   skip the cached response, hit the network and
    *                        overwrite the cache entry
-   * - cacheKey: string     use a custom key instead of "<TYPE> <url>"
+   * - cacheKey: string     use a custom key instead of the default one
    *
-   * Only successful (2xx) GET/HEAD responses are cached; script and jsonp
-   * requests are never cached. Entries live in memory until the page unloads.
+   * Only successful (2xx) GET, HEAD and POST responses are cached; script
+   * and jsonp requests are never cached. The default key is "<TYPE> <url>",
+   * the url holding the data of GET/HEAD requests; POST requests add their
+   * serialized body on a second line, so the key is the url + data pair.
+   * A POST is only cached when one of the options above is passed to the
+   * call itself (not through jQuery.ajaxSetup), and only if its body is a
+   * string once serialized (FormData, Blob... need a cacheKey).
+   * Entries live in memory until the page unloads.
    * This is unrelated to the `cache` option, which only controls the
    * anti-cache URL parameter for the browser's HTTP cache.
    */
@@ -8522,12 +8530,22 @@
 
   // Compute the lifetime (in milliseconds) of the cache entry
   // for a request, 0 meaning that the request is not to be cached
-  function ajaxCacheLifetime(s) {
+  function ajaxCacheLifetime(s, options) {
     var ttl = s.cacheTTL;
 
     if (
       s.localCache === false ||
       (!s.localCache && !s.refreshCache && ttl == null)
+    ) {
+      return 0;
+    }
+
+    // Requests with content (POST) may be writes: they are only cached when
+    // the call itself asks for it, never because of a default set through
+    // jQuery.ajaxSetup
+    if (
+      s.hasContent &&
+      !(options.localCache || options.refreshCache || options.cacheTTL != null)
     ) {
       return 0;
     }
@@ -8541,7 +8559,7 @@
   // Build the key of a cache entry from a url or an ajax options
   // object, normalizing the url the same way the main method does
   function ajaxCacheKey(target) {
-    var s, url, data;
+    var s, url, data, type, processData;
 
     if (typeof target === "string") {
       target = { url: target };
@@ -8554,11 +8572,42 @@
       return s.cacheKey + "";
     }
 
+    type = (target.method || target.type || s.method || s.type).toUpperCase();
+
     url = ((s.url || location.href) + "")
       .replace(rprotocol, location.protocol + "//")
       .replace(rhash, "");
 
     data = s.data;
+
+    // Requests with content (POST): the url is left alone and the body,
+    // serialized the way it is sent, is part of the key
+    if (!rnoContent.test(type)) {
+      processData = s.processData;
+
+      // Binary data is sent as-is (see the related prefilter)
+      if (
+        typeof data !== "string" &&
+        !jQuery.isPlainObject(data) &&
+        !Array.isArray(data) &&
+        !("processData" in target)
+      ) {
+        processData = false;
+      }
+      if (data && processData && typeof data !== "string") {
+        data = jQuery.param(data, s.traditional);
+      }
+      if (
+        data &&
+        processData &&
+        (s.contentType || "").indexOf("application/x-www-form-urlencoded") === 0
+      ) {
+        data = data.replace(r20, "+");
+      }
+
+      return ajaxCacheBuildKey(type, url, data);
+    }
+
     if (data && s.processData && typeof data !== "string") {
       data = jQuery.param(data, s.traditional);
     }
@@ -8569,17 +8618,32 @@
       url = url.replace(rantiCache, "$1");
     }
 
-    return (
-      (target.method || target.type || s.method || s.type).toUpperCase() +
-      " " +
-      url
-    );
+    return ajaxCacheBuildKey(type, url);
+  }
+
+  // Assemble the key of a cache entry: "<TYPE> <url>", followed by the
+  // serialized body on a second line for requests sending one (POST), so
+  // that such requests are identified by their url + data pair.
+  // Returns undefined when the body is not a string (FormData, Blob,
+  // unprocessed object...): the request cannot be cached without a cacheKey.
+  function ajaxCacheBuildKey(type, url, body) {
+    var key = type + " " + url;
+
+    if (body != null && body !== "") {
+      if (typeof body !== "string") {
+        return undefined;
+      }
+      key += "\n" + body;
+    }
+
+    return key;
   }
 
   // List the keys of the cache entries designated by target:
-  // - a RegExp is tested against the url of every entry
+  // - a RegExp is tested against the url of every entry (whatever the
+  //   request type and body)
   // - a string is a url (of a GET request) or a custom cache key
-  // - an object is a set of ajax options
+  // - an object is a set of ajax options (url, method, data...)
   function ajaxCacheKeys(target) {
     var key,
       keys = [];
@@ -8593,8 +8657,13 @@
         }
       }
     } else {
-      keys.push(ajaxCacheKey(target));
-      if (typeof target === "string" && target !== keys[0]) {
+      key = ajaxCacheKey(target);
+
+      // No key when the body of the request cannot be serialized
+      if (key !== undefined) {
+        keys.push(key);
+      }
+      if (typeof target === "string" && target !== key) {
         keys.push(target);
       }
     }
@@ -8703,7 +8772,7 @@
       // overwrite its cache entry. An existing entry keeps its lifetime and
       // dataType unless told otherwise. Returns the jqXHR of the request.
       refresh: function (target, options) {
-        var entry;
+        var entry, key;
 
         if (toString.call(target) === "[object RegExp]") {
           throw new Error("jQuery.ajaxCache.refresh: url or options expected");
@@ -8712,7 +8781,8 @@
           target = { url: target };
         }
         target = jQuery.extend({}, target, options);
-        entry = ajaxCacheStore[ajaxCacheKey(target)];
+        key = ajaxCacheKey(target);
+        entry = key !== undefined ? ajaxCacheStore[key] : undefined;
 
         return jQuery.ajax(
           jQuery.extend(entry ? { dataType: entry.dataType } : {}, target, {
@@ -9047,23 +9117,34 @@
       }
 
       // Look the request up in the response cache (see jQuery.ajaxCache).
-      // Only requests with no content are cached; script (hence jsonp)
-      // requests are excluded as their responses are executed, not returned.
+      // GET, HEAD and POST requests are cacheable, the body of a POST being
+      // part of the key (url + data); script (hence jsonp) requests are
+      // excluded as their responses are executed, not returned.
       if (
-        !s.hasContent &&
+        rcacheable.test(s.type) &&
         jQuery.inArray("script", s.dataTypes) < 0 &&
-        (localCacheTTL = ajaxCacheLifetime(s))
+        (localCacheTTL = ajaxCacheLifetime(s, options))
       ) {
+        // The data of requests with no content is already in cacheURL.
+        // No key (hence no caching) if the body cannot be serialized.
         localCacheKey =
-          s.cacheKey != null ? s.cacheKey + "" : s.type + " " + cacheURL;
+          s.cacheKey != null
+            ? s.cacheKey + ""
+            : ajaxCacheBuildKey(
+                s.type,
+                cacheURL,
+                s.hasContent ? s.data : undefined,
+              );
 
-        if (s.refreshCache) {
-          // Bypass the lookup; the entry being refreshed keeps its lifetime
-          if (s.cacheTTL == null && ajaxCacheStore[localCacheKey]) {
-            localCacheTTL = ajaxCacheStore[localCacheKey].ttl;
+        if (localCacheKey !== undefined) {
+          if (s.refreshCache) {
+            // Bypass the lookup; the entry being refreshed keeps its lifetime
+            if (s.cacheTTL == null && ajaxCacheStore[localCacheKey]) {
+              localCacheTTL = ajaxCacheStore[localCacheKey].ttl;
+            }
+          } else {
+            cachedResponse = ajaxCacheGet(localCacheKey);
           }
-        } else {
-          cachedResponse = ajaxCacheGet(localCacheKey);
         }
       }
 

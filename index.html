@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script src="/jquery.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/idb-keyval@6/dist/umd.js"></script>
+
+    <title>Document</title>
+    <!-- <script type="module">
+      import {
+        sha1,
+        md5,
+        ripemd160,
+      } from "https://cdn.jsdelivr.net/npm/@noble/hashes@2.5.1/legacy.js/+esm";
+      import {
+        bytesToHex,
+        utf8ToBytes,
+      } from "https://cdn.jsdelivr.net/npm/@noble/hashes@2.5.1/utils.js/+esm";
+
+      // Option B: esm.sh
+      // import { sha1, md5, ripemd160 } from 'https://esm.sh/@noble/hashes@2.5.1/legacy';
+      // import { bytesToHex, utf8ToBytes } from 'https://esm.sh/@noble/hashes@2.5.1/utils';
+
+      const input = "hello world";
+
+      // Convert to hex strings
+      console.log("SHA-1:     ", bytesToHex(sha1(utf8ToBytes(input))));
+      console.log("MD5:       ", bytesToHex(md5(utf8ToBytes(input))));
+      console.log("RIPEMD-160:", bytesToHex(ripemd160(utf8ToBytes(input))));
+    </script> -->
+
+    <script type="module">
+      import {
+        sha1,
+        md5,
+        ripemd160,
+      } from "https://cdn.jsdelivr.net/npm/@noble/hashes@2.5.1/legacy.js/+esm";
+      import {
+        bytesToHex,
+        utf8ToBytes,
+      } from "https://cdn.jsdelivr.net/npm/@noble/hashes@2.5.1/utils.js/+esm";
+      //   $.ajaxSetup({ localCache: true });
+      function aj(url, data) {
+        return $.ajax({
+          url: url,
+          method: "POST",
+          dataType: "json",
+          localCache: true,
+          data: JSON.stringify(data),
+          //   success: function (response) {
+          //     console.log("AJAX Success:", response);
+          //     idbKeyval.set(
+          //       bytesToHex(sha1(utf8ToBytes(url))),
+          //       JSON.stringify(response),
+          //     );
+          //   },
+          //   error: function (xhr, status, error) {
+          //     console.error("AJAX Error:", status, error);
+          //   },
+        });
+        // return fetch(url).then(async (response) => {
+        //   let dt = await response.clone().json();
+        //   idbKeyval.set(bytesToHex(sha1(utf8ToBytes(url))), JSON.stringify(dt));
+
+        //   return response.json();
+        // });
+      }
+
+      let time = (t) =>
+        new Promise((resolve) => {
+          setTimeout(resolve, t);
+        });
+      setInterval(async () => {
+        //
+        aj("https://jsonplaceholder.typicode.com/posts", {
+          t1: 1798185740129,
+        })
+          .then((data) => {
+            console.log(data);
+          })
+          .catch((error) => {
+            console.error("Error:", error);
+          });
+        await time(2000);
+        aj("https://jsonplaceholder.typicode.com/posts", { t1: 11 })
+          .then((data) => {
+            console.log(data);
+          })
+          .catch((error) => {
+            console.error("Error:", error);
+          });
+
+        //
+      }, 1000);
+
+      //   aj("https://jsonplaceholder.typicode.com/posts")
+      //     .then((data) => {
+      //       console.log(data);
+      //     })
+      //     .catch((error) => {
+      //       console.error("Error:", error);
+      //     });
+
+      //   idbKeyval
+      //     .get(
+      //       bytesToHex(
+      //         sha1(utf8ToBytes("https://jsonplaceholder.typicode.com/posts")),
+      //       ),
+      //     )
+      //     .then((value) => {
+      //       console.log("Retrieved from IndexedDB:", JSON.parse(value));
+      //     });
+    </script>
+  </head>
+  <body></body>
+</html>
